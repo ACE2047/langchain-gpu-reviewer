@@ -1,10 +1,20 @@
 """Streamlit UI for the GPU code reviewer: paste code, get a structured review."""
+
 from __future__ import annotations
+
+import logging
+import os
 
 import streamlit as st
 
 from src.cli import _render_markdown
 from src.reviewer import review_code
+
+logging.basicConfig(
+    level=os.getenv("LOG_LEVEL", "INFO").upper(),
+    format="%(levelname)s %(name)s: %(message)s",
+)
+log = logging.getLogger("gpu-reviewer.ui")
 
 st.set_page_config(page_title="GPU Code Reviewer", layout="wide")
 st.title("GPU Code Reviewer")
@@ -27,7 +37,10 @@ with right:
         with st.spinner("Reviewing…"):
             try:
                 report = review_code(code)
+            except RuntimeError as exc:
+                st.error(str(exc))
             except Exception as exc:
+                log.exception("review failed")
                 st.error(f"Review failed: {exc}")
             else:
                 score = report.overall_score

@@ -1,9 +1,11 @@
 """Smoke tests for the review chain + CLI rendering. No API key required."""
+
 from __future__ import annotations
 
 from pathlib import Path
 
 import pytest
+from pydantic import ValidationError
 
 from src.cli import _render_markdown
 from src.reviewer import Issue, Review, build_chain, review_code
@@ -19,8 +21,15 @@ def test_examples_exist():
 def test_review_schema_validates():
     r = Review(
         overall_score=7,
-        issues=[Issue(severity="warning", category="Memory Management",
-                      line_range="3-5", description="d", suggestion="s")],
+        issues=[
+            Issue(
+                severity="warning",
+                category="Memory Management",
+                line_range="3-5",
+                description="d",
+                suggestion="s",
+            )
+        ],
         summary="ok",
     )
     assert r.overall_score == 7
@@ -28,7 +37,7 @@ def test_review_schema_validates():
 
 
 def test_score_bounds():
-    with pytest.raises(Exception):
+    with pytest.raises(ValidationError):
         Review(overall_score=11, issues=[], summary="x")
 
 

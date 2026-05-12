@@ -1,15 +1,26 @@
-"""CLI: `python -m src.cli review <file>` or pipe code via `--stdin`."""
+"""CLI: `python -m src.cli <file>` or pipe code via `--stdin`."""
+
 from __future__ import annotations
 
 import argparse
 import json
+import logging
+import os
 import sys
 from pathlib import Path
 
-from .reviewer import review_code
+from .reviewer import Review, review_code
+
+log = logging.getLogger("gpu-reviewer")
 
 
-def _render_markdown(report) -> str:
+def _setup_logging() -> None:
+    level = os.getenv("LOG_LEVEL", "INFO").upper()
+    logging.basicConfig(level=level, format="%(levelname)s %(name)s: %(message)s")
+
+
+def _render_markdown(report: Review) -> str:
+    """Render a :class:`Review` as a human-readable Markdown report."""
     lines = [f"# GPU Code Review — score {report.overall_score}/10", "", report.summary, ""]
     for i, issue in enumerate(report.issues, 1):
         lines += [
@@ -22,25 +33,43 @@ def _render_markdown(report) -> str:
     return "\n".join(lines)
 
 
+def _read_code(args: argparse.Namespace) -> str:
+    if args.stdin:
+        data = sys.stdin.read()
+        if not data.strip():
+            raise ValueError("--stdin was given but no code was piped in")
+        return data
+    if not args.path:
+        raise ValueError("Provide a path or --stdin")
+    p = Path(args.path)
+    if not p.is_file():
+        raise FileNotFoundError(f"no such file: {p}")
+    return p.read_text(encoding="utf-8")
+
+
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="gpu-reviewer")
-    parser.add_argument("path", nargs="?", help="Path to a .py / .cu file. Omit with --stdin to read from stdin.")
+    """Parse args, run the review chain, and print the report. Returns a process exit code."""
+    _setup_logging()
+    parser = argparse.ArgumentParser(prog="gpu-reviewer", description="Review a PyTorch / CUDA snippet.")
+    parser.add_argument("path", nargs="?", help="Path to a .py or .cu file. Omit with --stdin.")
     parser.add_argument("--stdin", action="store_true", help="Read code from stdin")
     parser.add_argument("--format", choices=["json", "md"], default="md")
     args = parser.parse_args(argv)
 
-    if args.stdin:
-        code = sys.stdin.read()
-    elif args.path:
-        code = Path(args.path).read_text()
-    else:
-        parser.error("Provide a path or --stdin")
+    try:
+        code = _read_code(args)
+        report = review_code(code)
+    except (FileNotFoundError, ValueError, RuntimeError) as exc:
+        log.error("%s", exc)
+        return 2
+    except Exception as exc:
+        log.exception("review failed: %s", exc)
+        return 1
 
-    report = review_code(code)
     if args.format == "json":
-        print(json.dumps(report.model_dump(), indent=2))
+        sys.stdout.write(json.dumps(report.model_dump(), indent=2) + "\n")
     else:
-        print(_render_markdown(report))
+        sys.stdout.write(_render_markdown(report) + "\n")
     return 0
 
 

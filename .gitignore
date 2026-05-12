@@ -1,7 +1,25 @@
+# Secrets / env
 .env
+.env.local
+
+# Virtual envs
 .venv/
+venv/
+env/
+
+# Python caches
 __pycache__/
 *.pyc
+*.pyo
+*.egg-info/
+
+# Tooling caches
 .pytest_cache/
 .ruff_cache/
-*.egg-info/
+.mypy_cache/
+.coverage
+htmlcov/
+
+# OS
+.DS_Store
+Thumbs.db

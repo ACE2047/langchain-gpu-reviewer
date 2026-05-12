@@ -1,6 +1,8 @@
 """GPU code review chain: classify language/kind, apply domain prompt, emit JSON report."""
+
 from __future__ import annotations
 
+import logging
 import os
 from typing import Literal
 
@@ -13,6 +15,7 @@ from langchain_core.runnables import Runnable, RunnableLambda
 from pydantic import BaseModel, Field
 
 load_dotenv()
+logger = logging.getLogger(__name__)
 
 CHAT_MODEL = os.getenv("ANTHROPIC_MODEL", "claude-sonnet-4-6")
 
@@ -57,20 +60,26 @@ _CUDA_RULES = """You are reviewing CUDA C/C++ code. Look for:
 
 
 def _classifier(llm: BaseChatModel) -> Runnable:
-    prompt = ChatPromptTemplate.from_messages([
-        ("system", "Classify the code. Return JSON only."),
-        ("human", "{code}"),
-    ])
+    prompt = ChatPromptTemplate.from_messages(
+        [
+            ("system", "Classify the code. Return JSON only."),
+            ("human", "{code}"),
+        ]
+    )
     return prompt | llm.with_structured_output(Classification)
 
 
 def _reviewer(llm: BaseChatModel) -> Runnable:
     parser = PydanticOutputParser(pydantic_object=Review)
-    prompt = ChatPromptTemplate.from_messages([
-        ("system",
-         "{rules}\n\nReturn a JSON report. Be specific, cite line numbers, do not invent issues.\n{format}"),
-        ("human", "Code ({language}, {kind}):\n```\n{code}\n```"),
-    ]).partial(format=parser.get_format_instructions())
+    prompt = ChatPromptTemplate.from_messages(
+        [
+            (
+                "system",
+                "{rules}\n\nReturn a JSON report. Be specific, cite line numbers, do not invent issues.\n{format}",
+            ),
+            ("human", "Code ({language}, {kind}):\n```\n{code}\n```"),
+        ]
+    ).partial(format=parser.get_format_instructions())
     return prompt | llm | parser
 
 
@@ -79,19 +88,29 @@ def _pick_rules(language: Language) -> str:
 
 
 def build_chain(llm: BaseChatModel | None = None) -> Runnable:
-    """Return a Runnable that maps {'code': str} → Review."""
-    llm = llm or ChatAnthropic(model=CHAT_MODEL, temperature=0)
+    """Build the classify → route → review chain.
+
+    Pass ``llm`` for offline testing; when omitted, a live ``ChatAnthropic`` is
+    constructed and ``ANTHROPIC_API_KEY`` is required.
+
+    Returns a Runnable that maps ``{"code": str}`` → :class:`Review`.
+    """
+    if llm is None:
+        if not os.getenv("ANTHROPIC_API_KEY"):
+            raise RuntimeError("ANTHROPIC_API_KEY is not set; copy .env.example to .env and add your key.")
+        llm = ChatAnthropic(model=CHAT_MODEL, temperature=0)
     classify = _classifier(llm)
     review = _reviewer(llm)
 
     def route(inputs: dict) -> dict:
         code = inputs["code"]
         cls: Classification = classify.invoke({"code": code})
+        logger.info("classified as language=%s kind=%s", cls.language, cls.kind)
         return {"code": code, "language": cls.language, "kind": cls.kind, "rules": _pick_rules(cls.language)}
 
     return RunnableLambda(route) | review
 
 
 def review_code(code: str, llm: BaseChatModel | None = None) -> Review:
-    """One-shot helper: classify + review a snippet, return the structured Review."""
+    """One-shot helper: classify + review a snippet, return the structured :class:`Review`."""
     return build_chain(llm).invoke({"code": code})
